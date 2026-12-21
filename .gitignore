@@ -1,0 +1,6 @@
+node_modules/
+*.zip
+.env
+*.crx
+coverage/
+.DS_Store
