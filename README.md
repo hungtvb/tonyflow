@@ -4,7 +4,7 @@
 
 TonyFlow is an original implementation inspired by general architecture patterns observed in a publicly distributed automation tool. No proprietary TobyFlow source, artwork, server configuration, or private API protocol is copied. Not affiliated with the named services.
 
-## Status — v0.1.0 development build
+## Status — v0.2.0 development build
 
 Core implementation and automated mock tests are included. Real signed-in provider UI validation is **not completed**. Provider pages change; configure and test each profile before enabling unattended generation. This is not feature parity with every TobyFlow product feature.
 
@@ -37,7 +37,7 @@ No build step, dependencies, vendor account or external backend required for the
 | Provider adapters | Configurable DOM profile for Flow, ChatGPT, Grok, Gemini, Muse; element picker, discovery hints, pre-submit validation, setting selection, polling |
 | Shot metadata | Model, mode, ratio, duration, expected output count, character/set/media refs |
 | References | IndexedDB local media, albums, file input attach (up to 12 MB per automatic request where supported), always confirms ref previews |
-| Workflows | DAG node editor, dependency validation, text output interpolation, upstream media links/manual transfer, save/import/export JSON |
+| Workflows | Visual DAG graph with clickable linking, dependency validation, text output interpolation, optional approved HTTPS media handoff, manual fallback, save/import/export JSON |
 | Downloads | Direct HTTPS media URL requests with organized project/shot filenames, browser download status, manual provider fallback |
 | Prompt presets | Save/use/edit/delete prompts |
 | Media utilities | Local image/video import, thumbnail view, last-frame extraction, download to device |
@@ -58,7 +58,7 @@ No build step, dependencies, vendor account or external backend required for the
 }
 ```
 
-The scheduler resolves the DAG and runs independent nodes when distinct bound tabs are available. Text dependencies interpolate into prompts. Media inputs show upstream output links; manually import/attach these to the downstream composer if the provider requires it. The default confirmation step lets the filmmaker confirm character/bgs and credits before submission.
+The scheduler resolves the DAG and runs independent nodes when distinct bound tabs are available. Text dependencies interpolate into prompts. Media inputs show upstream output links; enable Auto Handoff and configure the file input for accessible media, otherwise manually import/attach to the downstream composer. The default confirmation step lets the filmmaker confirm character/bgs and credits before submission.
 
 ## MCP bridge
 
@@ -97,6 +97,8 @@ Enable MCP local bridge under Cài đặt with the same port/token and grant loc
 
 AI agents enqueue tasks only; a human starts/confirms real provider generation.
 
+In v0.2, use the project input/datalist to switch projects. Queue defaults to the selected project; enable All Projects to run across projects. Project backup exports job definitions, workflows and presets (no local media bytes, credentials or runtime state); import creates fresh queued shots. The visual DAG shows dependency stages and allows linking nodes directly. Optional Auto Handoff requests narrowly scoped media host permissions, transfers accessible HTTPS image/video results (up to 12 MB), and still requires reference preview confirmation.
+
 ## Run tests
 
 ```sh
@@ -106,7 +108,7 @@ npm test
 
 Node built-in test runner; no dependencies. Tests cover parsing, DAG/cycle handling, scheduler/tab admission, mock worker recovery, reference confirmation, duplicate prevention, output correlation, authenticated MCP mailbox, protocol and resource validation.
 
-GitHub Actions builds the unpacked extension ZIP artifact when CI runs.
+GitHub Actions is configured to install Playwright/Chromium, run an extension UI/DOM smoke test against an intercepted synthetic provider page (no credits), then build the unpacked extension ZIP artifact. Run it locally with `npm install && npx playwright install chromium && npm run test:browser`. The current development environment had Playwright but no browser binary, so the new Chromium smoke test is not yet verified here.
 
 ## Limitations / next delivery
 
@@ -114,7 +116,7 @@ GitHub Actions builds the unpacked extension ZIP artifact when CI runs.
 - No private Flow API/auth token interception, special quota bypass, watermark removal, or claimed "2x" generation speed. Where an official API is available, a future adapter can be added.
 - Web media URLs can be thumbnails, protected/expired URLs or blob streams. Direct downloads may require provider's own Download menu. Save-to-library URL fetch works only for media accessible under browser CORS; otherwise download and manually import.
 - The current result association is observational: a stable new result URL/text in the target selector. It is not provider-side request correlation; do not run other jobs manually in same tab. Ambiguity or timeout pauses for review. Text stability is heuristic; configure busy selector for long streams.
-- Workflow editor is a dependency builder, not a complete freeform node canvas. Media handoffs, start/end frame placement and video-edit mode need explicit confirmation.
+- Workflow graph has stage layout and clickable links (not freeform positioning). Media handoffs, start/end frame placement and video-edit mode need explicit confirmation.
 - First release does not implement remote proprietary APIs, cloud template marketplace, account/billing system, Telegram remote control, full motion replacement workstation, multi-user sync, 4K provider upscaler or advanced video compositing.
 - Not a published Chrome Web Store product. Review permissions and test with one inexpensive generation before larger batches.
 

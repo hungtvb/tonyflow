@@ -6,7 +6,7 @@
  const integer=(x,min,max,d)=>Math.min(max,Math.max(min,Number.isFinite(Number(x))&&String(x).trim()!==''?Math.trunc(Number(x)):d));
  const statuses=['queued','preparing','awaiting','submitting','running','done','failed','review','skipped'];
  const inFlight=s=>['preparing','awaiting','submitting','running'].includes(s);
- const newState=()=>({version:VERSION,project:'TonyFlow Studio',jobs:[],assets:[],prompts:[],workflows:[],profiles:{},bindings:{},settings:{concurrency:1,timeout:10,delay:8,confirm:true,download:false,notification:true,bridge:false,bridgeToken:'',bridgePort:8765},run:false,log:[],lastRunAt:0});
+ const newState=()=>({version:VERSION,project:'TonyFlow Studio',projects:['TonyFlow Studio'],jobs:[],assets:[],prompts:[],workflows:[],profiles:{},bindings:{},settings:{concurrency:1,timeout:10,delay:8,confirm:true,download:false,notification:true,autoHandoff:false,bridge:false,bridgeToken:'',bridgePort:8765},run:false,runScope:null,log:[],lastRunAt:0});
  const normalizeKind=k=>['video','image','text'].includes(k)?k:'video';
  function makeJob(input={},index=0){
    const prompt=clip(input.prompt);
@@ -36,12 +36,12 @@
    const indexes=new Map(sorted.map((n,i)=>[n.key,makeJob({...n,project:n.project||project},i)]));
    return sorted.map(n=>{const j=indexes.get(n.key);j.nodeKey=n.key;j.depends=(n.depends||[]).map(key=>indexes.get(key).id);j.inputFrom=(n.inputFrom||[]).map(key=>{if(!(n.depends||[]).includes(key))throw Error('inputFrom must be a direct dependency');return indexes.get(key).id});return j;});
  }
- function eligible(jobs,bindings,concurrency=1){
+ function eligible(jobs,bindings,concurrency=1,project=null){
    const active=jobs.filter(j=>inFlight(j.status));const slots=Math.max(0,concurrency-active.length);const used=new Set(active.map(j=>j.dispatch?.tabId||bindings[j.provider]?.tabId).filter(Boolean));
    const byId=new Map(jobs.map(j=>[j.id,j]));const list=[];
    for(const j of jobs){
      if(list.length>=slots)break;
-     if(j.status!=='queued'||!j.depends.every(k=>byId.get(k)?.status==='done'))continue;
+     if(j.status!=='queued'||(project&&j.project&&j.project!==project)||!j.depends.every(k=>byId.get(k)?.status==='done'))continue;
      const tab=bindings[j.provider]?.tabId;if(!tab||used.has(tab))continue;used.add(tab);list.push(j);
    }return list;
  }
@@ -56,6 +56,12 @@
  function validResultUrl(url){try{const u=new URL(url);return u.protocol==='https:'&&!u.username&&!u.password}catch{return false}}
  function canBind(state,provider,tabId){return !state.jobs.some(j=>inFlight(j.status)&&(j.provider===provider||j.dispatch?.tabId===tabId))}
  function recover(state){for(const j of state.jobs){if(j.status==='submitting'||j.status==='preparing'){j.status='review';j.error='Interrupted before submission confirmation; check provider before retry.';state.run=false}}return state;}
- const api={VERSION,providers,statuses,inFlight,newState,makeJob,parseBatch,workflowValidate,instantiate,eligible,interpolate,candidateResults,safe,filename,providerFor,validResultUrl,canBind,recover,integer,clip,uid};
+ function allowedMediaHost(url){
+   try{const u=new URL(url),h=u.hostname;if(u.protocol!=='https:'||u.username||u.password)return false;
+     return ['flow.google.com','storage.googleapis.com','flow-content.google','chatgpt.com','grok.com','gemini.google.com','muse.ai'].includes(h)||['.googleusercontent.com','.oaiusercontent.com','.oaistatic.com','.grok.com','.x.ai','.muse.ai'].some(s=>h.endsWith(s)||h===s.slice(1));
+   }catch{return false}
+ }
+ function levels(nodes){const topo=workflowValidate(nodes),depth=new Map();for(const node of topo)depth.set(node.key,Math.max(0,...(node.depends||[]).map(k=>depth.get(k)+1)));return topo.map(node=>({node,level:depth.get(node.key)}))}
+ const api={VERSION,providers,statuses,inFlight,newState,makeJob,parseBatch,workflowValidate,instantiate,eligible,interpolate,candidateResults,safe,filename,providerFor,validResultUrl,allowedMediaHost,levels,canBind,recover,integer,clip,uid};
  if(typeof module!=='undefined')module.exports=api;else root.TF=api;
 })(globalThis);

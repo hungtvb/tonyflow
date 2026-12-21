@@ -3,7 +3,8 @@ const $=id=>document.getElementById(id),T=TF,A=TFAssets;
 const names={flow:'Google Flow',chatgpt:'ChatGPT',grok:'Grok',gemini:'Gemini',muse:'Muse'};
 const urls={flow:'https://flow.google.com/',chatgpt:'https://chatgpt.com/',grok:'https://grok.com/',gemini:'https://gemini.google.com/',muse:'https://muse.ai/'};
 let S=T.newState(),view='queue',editing=null,activeWorkflow=null,nodes=[],presetEdit=null,version=0,tickBusy=false,timer,assetURLs=[];
-let lastRendered='',profileSignature='';
+let lastRendered='',profileSignature='',linkSource=null,graphResize=null;
+const projectJobs=()=> $('allProjects').checked?S.jobs:S.jobs.filter(j=>!j.project||j.project===S.project);
 const el=(tag,cls,txt)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(txt!==undefined)e.textContent=txt;return e};
 const button=(label,fn,cls='')=>{const b=el('button',cls,label);b.type='button';b.addEventListener('click',()=>doAsync(fn));return b};
 const doAsync=fn=>Promise.resolve().then(fn).catch(e=>toast(e.message,true));
@@ -17,11 +18,11 @@ async function mutate(action,data={},msg=''){const s=await request(action,data);
 function go(name){view=name;document.querySelectorAll('.view').forEach(v=>v.hidden=v.id!=='v-'+name);document.querySelectorAll('[data-view]').forEach(b=>b.classList.toggle('active',b.dataset.view===name));render(true);if(name==='providers')doAsync(refreshTabs)}
 const empty=text=>el('div','empty',text);
 function render(force=false){
- const running=S.jobs.filter(j=>T.inFlight(j.status)).length,done=S.jobs.filter(j=>j.status==='done').length;
- $('total').textContent=S.jobs.length;$('active').textContent=running;$('done').textContent=done;$('review').textContent=S.jobs.filter(j=>j.status==='review'||j.status==='failed').length;
- $('meter').style.width=(S.jobs.length?done/S.jobs.length*100:0)+'%';$('runBadge').textContent=S.run?'Scheduling':'Tạm dừng';$('runBadge').className='chip '+(S.run?'running':'');$('pause').disabled=!S.run;$('start').disabled=S.run||!S.jobs.some(j=>j.status==='queued');
- if(document.activeElement!==$('project'))$('project').value=S.project;
- const sig=JSON.stringify([view,S.jobs,S.assets,S.prompts,S.workflows,S.bindings,S.profiles,S.log.slice(-20),$('filter').value,$('albumFilter').value]);if(!force&&sig===lastRendered)return;lastRendered=sig;version++;
+ const shown=projectJobs(),running=shown.filter(j=>T.inFlight(j.status)).length,done=shown.filter(j=>j.status==='done').length;
+ $('total').textContent=shown.length;$('active').textContent=running;$('done').textContent=done;$('review').textContent=shown.filter(j=>j.status==='review'||j.status==='failed').length;
+ $('meter').style.width=(shown.length?done/shown.length*100:0)+'%';$('runBadge').textContent=S.run?'Scheduling · '+(S.runScope||'All projects'):'Tạm dừng';$('runBadge').className='chip '+(S.run?'running':'');$('pause').disabled=!S.run;$('start').disabled=S.run||!shown.some(j=>j.status==='queued');
+ if(document.activeElement!==$('project'))$('project').value=S.project;$('projectNames').replaceChildren(...[...new Set([S.project,...(S.projects||[]),...S.jobs.map(j=>j.project).filter(Boolean)])].map(v=>{const o=el('option');o.value=v;return o}));
+ const sig=JSON.stringify([view,S.project,$('allProjects').checked,S.jobs,S.assets,S.prompts,S.workflows,S.bindings,S.profiles,S.log.slice(-20),$('filter').value,$('albumFilter').value]);if(!force&&sig===lastRendered)return;lastRendered=sig;version++;
  if(view==='queue')renderQueue();
  if(view==='compose')options($('shotRefs'),S.assets.map(a=>[a.id,a.album+' / '+a.name]));
  if(view==='workflows'){renderWorkflows();renderNodes()}
@@ -32,7 +33,7 @@ function render(force=false){
 }
 function renderQueue(){
  const holder=$('queueList');holder.replaceChildren();const filter=$('filter').value;
- for(const j of S.jobs.filter(j=>!filter||j.status===filter)){
+ for(const j of projectJobs().filter(j=>!filter||j.status===filter)){
   const c=el('article','card'),head=el('div','card-head');head.append(el('h3','',j.title),el('span','chip '+j.status,j.status));c.append(head);
   c.append(el('div','meta',[names[j.provider],j.kind,j.model,j.ratio,j.duration,j.mode,j.outputs+' output',j.project,j.nodeKey].filter(Boolean).join(' · ')));
   c.append(el('p','preview',j.prompt));
@@ -67,7 +68,30 @@ function shotData(){return {title:$('shotTitle').value,provider:$('shotProvider'
 function editShot(j){editing=j.id;go('compose');$('composeTitle').textContent='Chỉnh sửa '+j.title;for(const [id,key] of Object.entries({shotTitle:'title',shotProvider:'provider',shotKind:'kind',shotPrompt:'prompt',shotModel:'model',shotMode:'mode',shotRatio:'ratio',shotDuration:'duration',shotOutputs:'outputs',shotRefNotes:'refNotes'}))$(id).value=j[key]||'';for(const o of $('shotRefs').options)o.selected=j.refs.includes(o.value)}
 function resetShot(){editing=null;$('shotForm').reset();$('composeTitle').textContent='Tạo shot'}
 function renderWorkflows(){const h=$('workflowList');h.replaceChildren();for(const wf of S.workflows){const c=el('div','card');c.append(el('h3','',wf.name),el('p','meta',wf.nodes.length+' node · '+wf.nodes.map(n=>n.key).join(' → ')));const row=el('div','job-actions');row.append(button('Queue workflow',()=>mutate('workflowRun',{id:wf.id},'Workflow đã vào queue'),'primary'),button('Edit',()=>{activeWorkflow=wf.id;nodes=structuredClone(wf.nodes);$('wfName').value=wf.name;renderNodes()}),button('Delete',()=>{if(confirm('Xóa workflow đã lưu?'))return mutate('workflowDelete',{id:wf.id})}));c.append(row);h.append(c)}if(!h.childElementCount)h.append(empty('Chưa có workflow. Thêm node để xây pipeline.'))}
-function renderNodes(){const h=$('nodeList');h.replaceChildren();for(const n of nodes){const row=el('div','node-box'),left=el('div');left.append(el('strong','',n.key+' · '+(n.title||'Node')),el('small','',names[n.provider]+' · '+n.kind+' · '+((n.depends||[]).length?' ← '+n.depends.join(', '):'Start')));const actions=el('div','job-actions');actions.append(button('Edit',()=>{for(const [k,v]of Object.entries({nodeKey:n.key,nodeName:n.title,nodeProvider:n.provider,nodeKind:n.kind,nodePrompt:n.prompt,nodeDepends:(n.depends||[]).join(','),nodeInputs:(n.inputFrom||[]).join(',')}))$(k).value=v||''}),button('×',()=>{nodes=nodes.filter(x=>x.key!==n.key);renderNodes()}));row.append(left,actions);h.append(row)}}
+function renderNodes(){renderGraph();const h=$('nodeList');h.replaceChildren();for(const n of nodes){const row=el('div','node-box'),left=el('div');left.append(el('strong','',n.key+' · '+(n.title||'Node')),el('small','',names[n.provider]+' · '+n.kind+' · '+((n.depends||[]).length?' ← '+n.depends.join(', '):'Start')));const actions=el('div','job-actions');actions.append(button('Edit',()=>{for(const [k,v]of Object.entries({nodeKey:n.key,nodeName:n.title,nodeProvider:n.provider,nodeKind:n.kind,nodePrompt:n.prompt,nodeDepends:(n.depends||[]).join(','),nodeInputs:(n.inputFrom||[]).join(',')}))$(k).value=v||''}),button('×',()=>{nodes=nodes.filter(x=>x.key!==n.key);renderNodes()}));row.append(left,actions);h.append(row)}}
+function renderGraph(){
+ const cols=$('graphColumns'),graph=$('workflowGraph'),canvas=$('graphLines');cols.replaceChildren();
+ if(graphResize){graphResize.disconnect();graphResize=null}
+ if(!nodes.length){cols.append(empty('Tạo node để xem đồ thị workflow'));canvas.width=1;canvas.height=1;return}
+ let ordered;try{ordered=T.levels(nodes)}catch{cols.append(el('div','info','Đồ thị chưa hợp lệ. Kiểm tra key, dependency hoặc cycle.'));canvas.width=1;canvas.height=1;return}
+ const groups=new Map();for(const n of ordered){if(!groups.has(n.level))groups.set(n.level,[]);groups.get(n.level).push(n.node)}
+ for(const [level,items]of groups){
+  const col=el('div','graph-column');col.append(el('span','meta','Stage '+(level+1)));
+  for(const n of items){const card=el('div','graph-node'+(linkSource===n.key?' selected':''));card.dataset.key=n.key;
+    card.append(el('small','',n.key),el('strong','',n.title||n.key),el('span','meta',names[n.provider]+' · '+n.kind));
+    const connect=button(linkSource&&linkSource!==n.key?'Connect here':linkSource===n.key?'Cancel link':'Link output',()=>{if(linkSource&&linkSource!==n.key){const prev=[...(n.depends||[])];n.depends=[...new Set([...prev,linkSource])];try{T.workflowValidate(nodes)}catch(e){n.depends=prev;throw e}linkSource=null}else linkSource=linkSource===n.key?null:n.key;renderNodes()});
+    card.append(connect);if(n.depends?.length){const list=el('div','graph-deps');for(const src of n.depends)list.append(button(src+' ×',()=>{n.depends=n.depends.filter(d=>d!==src);n.inputFrom=(n.inputFrom||[]).filter(d=>d!==src);renderNodes()}));card.append(list)}
+    col.append(card);
+  }cols.append(col);
+ }
+ function draw(){
+  if(!graph.clientWidth||!cols.clientHeight)return;const w=cols.scrollWidth,h=cols.scrollHeight,scale=devicePixelRatio||1;
+  canvas.width=Math.ceil(w*scale);canvas.height=Math.ceil(h*scale);canvas.style.width=w+'px';canvas.style.height=h+'px';const ctx=canvas.getContext('2d');ctx.scale(scale,scale);ctx.strokeStyle='#7293c3';ctx.lineWidth=2;
+  const base=cols.getBoundingClientRect(),elements=new Map(Array.from(cols.querySelectorAll('[data-key]')).map(e=>[e.dataset.key,e]));
+  for(const n of nodes)for(const key of n.depends||[]){const a=elements.get(key)?.getBoundingClientRect(),b=elements.get(n.key)?.getBoundingClientRect();if(!a||!b)continue;const x1=a.right-base.left,y1=a.top+a.height/2-base.top,x2=b.left-base.left,y2=b.top+b.height/2-base.top;ctx.beginPath();ctx.moveTo(x1,y1);const dx=Math.max(16,(x2-x1)/2);ctx.bezierCurveTo(x1+dx,y1,x2-dx,y2,x2,y2);ctx.stroke();ctx.beginPath();ctx.moveTo(x2-7,y2-4);ctx.lineTo(x2,y2);ctx.lineTo(x2-7,y2+4);ctx.stroke();}
+ }
+ requestAnimationFrame(draw);graphResize=new ResizeObserver(draw);graphResize.observe(cols);
+}
 const splitKeys=v=>v.split(',').map(x=>x.trim()).filter(Boolean);
 function nodeFromForm(){return {key:$('nodeKey').value.trim(),title:$('nodeName').value,provider:$('nodeProvider').value,kind:$('nodeKind').value,prompt:$('nodePrompt').value,depends:splitKeys($('nodeDepends').value),inputFrom:splitKeys($('nodeInputs').value)}}
 async function storeAsset(file,album){if(!/^(image|video)\//.test(file.type)||file.size>100*1024*1024)throw Error('Chỉ nhận ảnh/video ≤100 MB mỗi file');const id=T.uid();await A.put({id,name:file.name,blob:file});try{await mutate('assetRegister',{asset:{id,name:file.name,album}})}catch(e){await A.remove(id);throw e}}
@@ -100,7 +124,7 @@ function getProfile(){return {...Object.fromEntries(['prompt','submit','result',
 function renderLogs(){const h=$('logList');h.replaceChildren(...S.log.slice().reverse().map(x=>{const c=el('div','log-entry '+(x.level==='warn'?'warn':''));c.append(el('div','meta',new Date(x.ts).toLocaleString()),el('div','',x.message));return c}));if(!h.childElementCount)h.append(empty('Chưa có nhật ký.'))}
 function exportBlob(blob,name){const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}
 function exportJSON(obj,name){exportBlob(new Blob([JSON.stringify(obj,null,2)],{type:'application/json'}),name)}
-function settingsForm(){for(const k of ['concurrency','timeout','delay','confirm','download','notification','bridge','bridgePort','bridgeToken']){const e=$(k);if(e.type==='checkbox')e.checked=!!S.settings[k];else e.value=S.settings[k]??''}}
+function settingsForm(){for(const k of ['concurrency','timeout','delay','confirm','download','notification','autoHandoff','bridge','bridgePort','bridgeToken']){const e=$(k);if(e.type==='checkbox')e.checked=!!S.settings[k];else e.value=S.settings[k]??''}}
 function on(id,fn){$(id).addEventListener('click',()=>doAsync(fn))}
 async function init(){
  for(const id of ['shotProvider','nodeProvider','presetProvider','profileProvider'])options($(id),T.providers.map(p=>[p,names[p]]),false);
@@ -110,11 +134,13 @@ async function init(){
  }
  document.querySelectorAll('[data-view]').forEach(b=>b.addEventListener('click',()=>go(b.dataset.view)));
  document.querySelectorAll('[data-go]').forEach(b=>b.addEventListener('click',()=>go(b.dataset.go)));
- $('filter').addEventListener('change',()=>render(true));$('albumFilter').addEventListener('change',()=>render(true));
+ $('filter').addEventListener('change',()=>render(true));$('allProjects').addEventListener('change',()=>render(true));$('albumFilter').addEventListener('change',()=>render(true));
  $('project').addEventListener('change',()=>doAsync(()=>mutate('project',{name:$('project').value})));
  on('expand',()=>chrome.tabs.create({url:chrome.runtime.getURL('studio.html')}));
- on('start',()=>mutate('start'));on('pause',()=>mutate('pause'));on('clearFinished',()=>{if(confirm('Dọn job đã kết thúc, giữ những job đang là dependency?'))return mutate('clearFinished')});
- on('exportQueue',()=>exportJSON({project:S.project,shots:S.jobs.map(({title,provider,kind,prompt,model,mode,ratio,duration,outputs,refs,refNotes})=>({title,provider,kind,prompt,model,mode,ratio,duration,outputs,refs,refNotes}))},T.safe(S.project)+'-shots.json'));
+ on('start',()=>mutate('start',{allProjects:$('allProjects').checked}));on('pause',()=>mutate('pause'));on('clearFinished',()=>{if(confirm('Dọn job đã kết thúc, giữ những job đang là dependency?'))return mutate('clearFinished')});
+ on('exportQueue',()=>exportJSON({project:S.project,shots:projectJobs().map(({title,provider,kind,prompt,model,mode,ratio,duration,outputs,refs,refNotes})=>({title,provider,kind,prompt,model,mode,ratio,duration,outputs,refs,refNotes}))},T.safe(S.project)+'-shots.json'));
+ on('exportArchive',()=>exportJSON({format:'tonyflow-project-v1',project:S.project,jobs:S.jobs.filter(j=>j.project===S.project).map(({title,provider,kind,prompt,model,mode,ratio,duration,outputs,refs,refNotes})=>({title,provider,kind,prompt,model,mode,ratio,duration,outputs,refs,refNotes})),workflows:S.workflows,prompts:S.prompts},T.safe(S.project)+'-project.json'));
+ $('archiveFile').addEventListener('change',()=>doAsync(async()=>{const f=$('archiveFile').files[0];if(!f)return;const archive=JSON.parse(await f.text());if(confirm('Import định nghĩa shot/workflow/preset, không khôi phục file media hoặc lịch sử chạy?'))await mutate('archiveImport',{archive},'Project imported');$('archiveFile').value=''}));
  $('shotForm').addEventListener('submit',e=>{e.preventDefault();doAsync(async()=>{const j=shotData();await mutate(editing?'updateJob':'add',editing?{id:editing,job:j}:{job:j},'Shot saved');resetShot();go('queue')})});on('cancelEdit',resetShot);
  on('importBatch',async()=>{await mutate('batch',{text:$('batch').value,defaults:{provider:$('shotProvider').value,kind:$('shotKind').value}},'Batch imported');$('batch').value='';go('queue')});
  $('batchFile').addEventListener('change',()=>doAsync(async()=>{const f=$('batchFile').files[0];if(f)$('batch').value=await f.text();$('batchFile').value=''}));
@@ -133,7 +159,10 @@ async function init(){
  on('profileTest',async()=>{await mutate('profile',{provider:$('profileProvider').value,kind:$('profileKind').value,profile:getProfile()});const st=await request('inspect',{provider:$('profileProvider').value,kind:$('profileKind').value});$('diagnostic').textContent=JSON.stringify({prompt:st.promptOK,submit:st.submitOK,ready:st.ready,resultSelector:st.resultValid,resultCount:st.media.length,busy:st.busy,error:st.error,hints:st.detail},null,2)});
  on('exportLog',()=>exportJSON(S.log,'tonyflow-log.json'));
  $('nav').addEventListener('click',e=>{if(e.target.dataset.view==='settings')settingsForm()});
- on('saveSettings',async()=>{const settings={};for(const k of ['concurrency','timeout','delay','confirm','download','notification','bridge','bridgePort','bridgeToken'])settings[k]=$(k).type==='checkbox'?$(k).checked:$(k).value;if(settings.bridge){if(settings.bridgeToken.length<24)throw Error('Bridge token must be at least 24 characters');const granted=await chrome.permissions.request({origins:['http://127.0.0.1/*']});if(!granted)throw Error('Localhost permission not granted')}await mutate('settings',{settings},'Settings saved')});
+ on('saveSettings',async()=>{const settings={};for(const k of ['concurrency','timeout','delay','confirm','download','notification','autoHandoff','bridge','bridgePort','bridgeToken'])settings[k]=$(k).type==='checkbox'?$(k).checked:$(k).value;const origins=[];if(settings.autoHandoff)origins.push('https://*.googleusercontent.com/*','https://storage.googleapis.com/*','https://flow-content.google/*','https://*.oaiusercontent.com/*','https://*.oaistatic.com/*','https://*.grok.com/*','https://*.x.ai/*','https://*.muse.ai/*');
+ if(settings.bridge){if(settings.bridgeToken.length<24)throw Error('Bridge token must be at least 24 characters');origins.push('http://127.0.0.1/*')}
+ if(origins.length&&!await chrome.permissions.request({origins}))throw Error('Requested permission not granted');
+ await mutate('settings',{settings},'Settings saved')});
  S=await request('state');settingsForm();render(true);
  chrome.storage.onChanged.addListener((changes,area)=>{if(area==='local'&&changes['tonyflow.state.v1']?.newValue){S=changes['tonyflow.state.v1'].newValue;render()}});
  setInterval(()=>{if(tickBusy)return;tickBusy=true;request('tick').then(s=>{S=s;render()}).catch(e=>{if(view==='queue')console.warn(e)}).finally(()=>tickBusy=false)},2500);

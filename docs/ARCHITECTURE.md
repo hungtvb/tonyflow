@@ -14,7 +14,7 @@ worker.js                   MV3 coordinator / one serialized mutation loop
        └── localhost mailbox (optional) ↔ bridge/server.js ↔ MCP stdio client
 ```
 
-One bound tab per provider; concurrent jobs require distinct tabs. Provider profiles are per kind (text,image,video). The UI stores CSS selector configuration locally. No download of executable JS or remote selectors. No third-party proprietary service API protocol.
+One bound tab per provider; concurrent jobs require distinct tabs. Project scopes filter queue admission while tab occupancy is global. Provider profiles are per kind (text,image,video). The UI stores CSS selector configuration locally. No download of executable JS or remote selectors. No third-party proprietary service API protocol.
 
 ## State machine
 
@@ -29,6 +29,6 @@ Record pre-submit result keys. Identify new media after click and require expect
 
 ## Data and security
 
-The queue, presets, workflow definitions, profiles and logs live in chrome.storage.local; binary references in extension IndexedDB. The extension has only provider host permissions (and optional localhost), not a broad all-sites or cookies grant. Provider authentication stays in provider page. The mailbox uses a user-generated bearer token and loopback-only binding. No credential scraping; no external telemetry. Download requests respect browser/provider access rules.
+The queue, presets, workflow definitions, profiles and logs live in chrome.storage.local; binary references in extension IndexedDB. The extension has only provider host permissions (and optional localhost), not a broad all-sites or cookies grant; optional allowlisted media permissions are requested only when enabling Auto Handoff. Provider authentication stays in provider page. The mailbox uses a user-generated bearer token and loopback-only binding. No credential scraping; no external telemetry. Download requests respect browser/provider access rules.
 
 The repo is public. Never commit personal reference media, session values, private URLs, tokens or account data. User projects remain in local extension storage.

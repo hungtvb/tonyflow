@@ -29,6 +29,21 @@ async function download(j,index){
  const id=await chrome.downloads.download({url:r.url,filename:T.filename(j.project||state.project,j,index,r),conflictAction:'uniquify',saveAs:false});
  r.downloadId=id;r.downloadState='requested';log('Download requested #'+id,j.id);await save();return id;
 }
+async function upstreamFiles(j){
+ const files=[];let total=0;
+ for(const id of j.inputFrom||[]){
+   const parent=getJob(id);
+   for(const r of parent.results.filter(r=>r.kind==='image'||r.kind==='video')){
+     if(!T.allowedMediaHost(r.url))throw Error('Upstream URL unavailable or outside approved hosts');
+     const origin=new URL(r.url).origin+'/*';if(!await chrome.permissions.contains({origins:[origin]}))throw Error('Media host permission not granted');
+     const res=await fetch(r.url,{credentials:'omit',redirect:'error',signal:AbortSignal.timeout(12000)});if(!res.ok)throw Error('Upstream media unavailable');
+     const type=res.headers.get('content-type')||'';if(!type.startsWith(r.kind+'/'))throw Error('Upstream output is not expected media');
+     const max=12*1024*1024;if(Number(res.headers.get('content-length'))+total>max)throw Error('Auto handoff limited to 12 MB');
+     const chunks=[];const reader=res.body.getReader();try{while(true){const {done,value}=await reader.read();if(done)break;total+=value.byteLength;if(total>max){await reader.cancel();throw Error('Auto handoff exceeds 12 MB');}chunks.push(value)}}finally{reader.releaseLock()}
+     const blob=new Blob(chunks,{type});files.push({name:T.safe(parent.title)+'-'+files.length+'.'+type.split('/')[1].split(';')[0],type,data:await A.toDataURL(blob)});
+   }
+ }return files;
+}
 async function prepare(j){
  const b=state.bindings[j.provider];if(!b?.tabId)return;
  const p=profileFor(j);const prompt=T.interpolate(j,state.jobs);
@@ -44,9 +59,11 @@ async function prepare(j){
    // Settings may change the composer, so fill prompt only after configuring.
    await adapter(b.tabId,j.provider,'prefill',{profile:p,prompt});
    let attachNote=configured.missing.join('; ');
-   if(j.refs.length&&p.file){
-     try{const files=[];let size=0;for(const id of j.refs){const v=await A.get(id);if(!v?.blob)throw Error('Missing asset: '+id);size+=v.blob.size;if(size>12*1024*1024)throw Error('Automatic attachment limited to 12 MB total; attach manually');files.push({name:v.name,type:v.blob.type,data:await A.toDataURL(v.blob)})}
-       await adapter(b.tabId,j.provider,'upload',{profile:p,files});attachNote=[attachNote,'Attachment requested; check actual previews.'].filter(Boolean).join('\n');
+   if((j.refs.length||j.inputFrom?.length)&&p.file){
+     try{let size=0;const files=[];for(const id of j.refs){const v=await A.get(id);if(!v?.blob)throw Error('Missing asset: '+id);size+=v.blob.size;if(size>12*1024*1024)throw Error('Automatic attachment limited to 12 MB total; attach manually');files.push({name:v.name,type:v.blob.type,data:await A.toDataURL(v.blob)})}
+       if(j.inputFrom?.length&&state.settings.autoHandoff){const upstream=await upstreamFiles(j);files.push(...upstream)}
+       if(files.reduce((n,f)=>n+f.data.length,0)>17*1024*1024)throw Error('Attachments exceed automatic transfer limit');
+       if(files.length){await adapter(b.tabId,j.provider,'upload',{profile:p,files});attachNote=[attachNote,'Attachment requested; check actual previews.'].filter(Boolean).join('\n')}
      }catch(e){attachNote=[attachNote,'Attach manually: '+e.message].filter(Boolean).join('\n')}
    }
    const needsConfirm=state.settings.confirm||j.refs.length||j.refNotes||configured.missing.length||j.inputFrom?.length;
@@ -95,8 +112,8 @@ async function tick(){
  await load();
  for(const j of state.jobs.filter(j=>j.status==='running'))await monitor(j);
  if(state.run&&Date.now()-state.lastRunAt>=state.settings.delay*1000){
-   for(const j of T.eligible(state.jobs,state.bindings,state.settings.concurrency)){if(!state.run)break;await prepare(j)}
-   if(!state.jobs.some(j=>j.status==='queued'||T.inFlight(j.status)))state.run=false;
+   for(const j of T.eligible(state.jobs,state.bindings,state.settings.concurrency,state.runScope)){if(!state.run)break;await prepare(j)}
+   if(!state.jobs.some(j=>(!state.runScope||!j.project||j.project===state.runScope)&&(j.status==='queued'||T.inFlight(j.status))))state.run=false;
  }
  await save();
 }
@@ -126,10 +143,17 @@ async function action(m,sender){
  await load();const a=m.action,d=m.data||{};
  if(a==='state')return state;
  if(a==='tick'){await tick();await bridge();return state}
- if(a==='project'){state.project=T.clip(d.name,100)||'TonyFlow Studio'}
+ if(a==='project'){state.project=T.clip(d.name,100)||'TonyFlow Studio';state.projects??=[];if(!state.projects.includes(state.project))state.projects.push(state.project)}
+ else if(a==='archiveImport'){
+  const archive=d.archive;if(!archive||archive.format!=='tonyflow-project-v1')throw Error('Invalid archive');
+  if(!Array.isArray(archive.jobs)||archive.jobs.length>200||!Array.isArray(archive.workflows)||archive.workflows.length>100||!Array.isArray(archive.prompts)||archive.prompts.length>200)throw Error('Archive exceeds limits');
+  const project=T.clip(archive.project,100)||state.project;const jobs=archive.jobs.map((j,i)=>T.makeJob({...j,project,refs:(j.refs||[]).filter(id=>state.assets.some(a=>a.id===id))},i));
+  const workflows=archive.workflows.map(w=>{T.instantiate(w.nodes,project);return {id:T.uid(),name:T.clip(w.name,100),nodes:w.nodes}});const prompts=archive.prompts.map(p=>({id:T.uid(),name:T.clip(p.name,100),prompt:T.clip(p.prompt),provider:T.providers.includes(p.provider)?p.provider:'flow',kind:['image','video','text'].includes(p.kind)?p.kind:'video'})).filter(p=>p.prompt);
+  if(state.jobs.length+jobs.length>2000)throw Error('Queue limit');state.project=project;state.projects??=[];if(!state.projects.includes(project))state.projects.push(project);state.jobs.push(...jobs);state.workflows.push(...workflows);state.prompts.push(...prompts);
+ }
  else if(a==='settings'){
   const p=d.settings||{},old=state.settings;
-  state.settings={...old,concurrency:T.integer(p.concurrency,1,3,old.concurrency),timeout:T.integer(p.timeout,1,60,old.timeout),delay:T.integer(p.delay,3,300,old.delay),confirm:p.confirm===undefined?old.confirm:!!p.confirm,download:p.download===undefined?old.download:!!p.download,notification:p.notification===undefined?old.notification:!!p.notification,bridge:p.bridge===undefined?old.bridge:!!p.bridge,bridgeToken:p.bridgeToken===undefined?old.bridgeToken:T.clip(p.bridgeToken,128),bridgePort:T.integer(p.bridgePort,1024,65535,old.bridgePort)}
+  state.settings={...old,concurrency:T.integer(p.concurrency,1,3,old.concurrency),timeout:T.integer(p.timeout,1,60,old.timeout),delay:T.integer(p.delay,3,300,old.delay),confirm:p.confirm===undefined?old.confirm:!!p.confirm,download:p.download===undefined?old.download:!!p.download,notification:p.notification===undefined?old.notification:!!p.notification,autoHandoff:p.autoHandoff===undefined?old.autoHandoff:!!p.autoHandoff,bridge:p.bridge===undefined?old.bridge:!!p.bridge,bridgeToken:p.bridgeToken===undefined?old.bridgeToken:T.clip(p.bridgeToken,128),bridgePort:T.integer(p.bridgePort,1024,65535,old.bridgePort)}
  }
  else if(a==='bind'){
    const tab=await chrome.tabs.get(d.tabId),provider=T.providerFor(tab.url);if(!provider||provider!==d.provider)throw Error('Select a matching provider tab');
@@ -178,7 +202,7 @@ async function action(m,sender){
  else if(a==='templateDelete'){state.prompts=state.prompts.filter(x=>x.id!==d.id)}
  else if(a==='assetRegister'){if(!d.asset?.id||!d.asset.name)throw Error('Asset metadata missing');const v=await A.get(d.asset.id);if(!v?.blob)throw Error('Asset not stored');state.assets.push({id:v.id,name:v.name,type:v.blob.type,size:v.blob.size,album:T.clip(d.asset.album,100)||'General',createdAt:Date.now()})}
  else if(a==='assetDelete'){if(state.jobs.some(j=>T.inFlight(j.status)&&j.refs.includes(d.id)))throw Error('Asset used by active job');state.assets=state.assets.filter(x=>x.id!==d.id);await A.remove(d.id)}
- else if(a==='start'){if(!state.jobs.some(j=>j.status==='queued'))throw Error('No queued jobs');state.run=true;log('Queue started');await save();await tick()}
+ else if(a==='start'){const scope=d.allProjects?null:state.project;if(!state.jobs.some(j=>j.status==='queued'&&(!scope||!j.project||j.project===scope)))throw Error('No queued jobs');state.run=true;state.runScope=scope;log('Queue started: '+(scope||'all projects'));await save();await tick()}
  else if(a==='pause'){state.run=false;log('Scheduling paused; submitted jobs remain monitored')}
  else if(a==='confirm'){const j=getJob(d.id);if(j.status!=='awaiting')throw Error('Job not waiting for confirmation');await dispatch(j).catch(e=>{change(j,'awaiting',e.message)});await save()}
  else if(a==='cancelPrep'){const j=getJob(d.id);if(j.status!=='awaiting')throw Error('Not awaiting');change(j,'queued');j.dispatch=null;state.run=false}

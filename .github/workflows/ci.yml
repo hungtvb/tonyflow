@@ -14,6 +14,9 @@ jobs:
           node-version: '22'
       - run: npm run check
       - run: npm test
+      - name: Install browser smoke test dependencies
+        run: npm install --no-package-lock && npx playwright install --with-deps chromium
+      - run: npm run test:browser
       - name: Package extension
         run: zip -r TonyFlow-extension.zip extension
       - uses: actions/upload-artifact@v4
